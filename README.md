@@ -10,3 +10,7 @@ A toy car that floats over your Android screen (Android 11 or newer), driven wit
 4. Go back and tap **Start car** again.
 
 Close the car with **Close** on the remote.
+
+## Extras
+
+Auto (autopilot), Vehicle, Weather, and cartoon drivers who get out and yell after a hard crash.
