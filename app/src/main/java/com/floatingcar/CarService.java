@@ -25,6 +25,7 @@ public class CarService extends Service {
     private WindowManager wm;
     private WebView scene;
     private View remote;
+    private LinearLayout picker;
     private WindowManager.LayoutParams remoteParams;
     private float dp;
 
@@ -96,6 +97,13 @@ public class CarService extends Service {
         remoteParams = params(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, 0);
         remoteParams.x = px(16);
         remoteParams.y = screen.height() - px(320);
+        remote.addOnLayoutChangeListener((v, l, t, rr, b, ol, ot, or, ob) -> {
+            int lowest = wm.getCurrentWindowMetrics().getBounds().height() - (b - t) - px(40);
+            if (remoteParams.y > lowest) {
+                remoteParams.y = Math.max(0, lowest);
+                v.post(() -> { if (scene != null) wm.updateViewLayout(remote, remoteParams); });
+            }
+        });
         wm.addView(remote, remoteParams);
     }
 
@@ -173,6 +181,25 @@ public class CarService extends Service {
             return true;
         });
 
+        picker = new LinearLayout(this);
+        picker.setOrientation(LinearLayout.VERTICAL);
+        picker.setVisibility(View.GONE);
+        box.addView(picker);
+        // same order as the vehicles list in game.html; bar length shows top speed
+        String[] names = {"🚗 Sedan", "🏎️ Sports car", "🚙 Jeep", "🚓 Police car", "🚚 Truck", "🚌 Bus", "🏍️ Motorbike"};
+        int[] speeds = {320, 420, 280, 380, 240, 200, 400};
+        for (int i = 0; i < names.length; i++) {
+            final int index = i;
+            LinearLayout line = row(picker);
+            String bar = "■■■■■■■■■■".substring(0, Math.round(speeds[i] / 42f));
+            TextView choice = key(line, names[i] + "  " + bar, names[i], 200);
+            choice.getLayoutParams().height = px(30);
+            choice.setOnClickListener(v -> {
+                js("cmd('v:" + index + "')");
+                picker.setVisibility(View.GONE);
+            });
+        }
+
         LinearLayout top = row(box);
         hold(key(top, "▲", "Forward", 58), on -> js("key('up',"+on+")"));
         LinearLayout middle = row(box);
@@ -181,7 +208,8 @@ public class CarService extends Service {
         hold(key(middle, "▶", "Steer right", 58), on -> js("key('right',"+on+")"));
         LinearLayout modes = row(box);
         command(modes, "Auto", "auto");
-        command(modes, "Vehicle", "vehicle");
+        key(modes, "Vehicle", "Choose vehicle", 58).setOnClickListener(v ->
+                picker.setVisibility(picker.getVisibility() == View.GONE ? View.VISIBLE : View.GONE));
         command(modes, "Weather", "weather");
         LinearLayout bottom = row(box);
         command(bottom, "Honk", "honk");
