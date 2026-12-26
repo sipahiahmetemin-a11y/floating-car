@@ -16,11 +16,15 @@ button{font:700 14px system-ui,sans-serif;border:0;border-radius:var(--r);backgr
 button.on{background:var(--hot)}
 button:disabled{opacity:.45}
 button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
-#remote{padding-block:8px 12px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));touch-action:none}
+#remote{position:fixed;left:0;right:0;bottom:env(safe-area-inset-bottom,0px);padding:0 16px 16px;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none;touch-action:none}
+#remote>*{pointer-events:auto}
+#stick{width:calc(130px*var(--k));height:calc(130px*var(--k));border-radius:50%;border:2px solid #fffb;position:relative;touch-action:none;opacity:.9}
+#knob{position:absolute;left:30%;top:30%;width:40%;height:40%;border-radius:50%;background:var(--btn);pointer-events:none}
+#extras{display:none;max-width:420px;padding:0 8px 6px;border-radius:16px}
+#extras.open{display:flex}
 .row{display:flex;justify-content:center;gap:calc(6px*var(--k));flex-wrap:wrap;margin-top:calc(6px*var(--k))}
 #remote button{min-width:calc(62px*var(--k));height:calc(40px*var(--k));font-size:calc(13px*var(--k));padding:0 8px}
-#remote [data-k]{height:calc(52px*var(--k));font-size:calc(22px*var(--k))}
-#remote.mini .drive,#remote.mini .extra:not([data-c=auto]):not([data-c=garage]){display:none}
+#remote.mini #stick{display:none}
 #menu{position:fixed;inset:0;z-index:5;background:var(--bg);overflow-y:auto;padding-block:16px 30px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
 #menu>div{max-width:520px;margin:auto;display:flex;flex-direction:column;gap:14px}
 header{display:flex;justify-content:space-between;align-items:center}
@@ -44,8 +48,9 @@ html.app{color-scheme:normal}
 </style>
 <div id="floor"><canvas id="c" aria-label="Road"></canvas></div>
 <div id="remote">
-  <div class="row drive"><button data-k="left" aria-label="Steer left">◀</button><button data-k="up" aria-label="Forward">▲</button><button data-k="down" aria-label="Reverse">▼</button><button data-k="right" aria-label="Steer right">▶</button></div>
   <div class="row" id="extras"></div>
+  <button id="more" aria-label="Show buttons">⋯</button>
+  <div id="stick" role="application" aria-label="Joystick"><div id="knob"></div></div>
 </div>
 <div id="menu" hidden><div>
   <header><h1>Pocket RC</h1><span id="money"></span></header>
@@ -61,11 +66,11 @@ html.app{color-scheme:normal}
     <label>Weather <select id="weather"></select></label>
     <label>Sounds <input type="checkbox" id="sound"></label>
   </section>
-  <section><h2>Remote</h2>
+  <section><h2>Joystick</h2>
     <label>Size <input type="range" id="size" min="70" max="140"></label>
     <label>Color <select id="skin"></select></label>
     <label>Round buttons <input type="checkbox" id="round"></label>
-    <p>Buttons to show</p><div class="chips" id="btns"></div>
+    <p>Buttons behind ⋯</p><div class="chips" id="btns"></div>
   </section>
   <section class="apponly"><h2>Mischief</h2>
     <label>Let angry drivers open apps <input type="checkbox" id="prank"></label>
@@ -169,6 +174,8 @@ function cmd(name){
   if(name==='garage')openMenu();
 }
 function key(k,v){keys[k]=v}
+const stickAt={x:0,y:0};
+function joy(x,y){stickAt.x=x;stickAt.y=y}
 
 function crash(c,other){
   const R=road[weather];
@@ -202,6 +209,8 @@ function move(c,dt){
   const s=V[c.veh],R=road[weather],top=s.max*(1+.12*(c.mod.engine||0)),grip=R.grip*(1+.5*(c.mod.tires||0));
   let gas=0,turn=0;
   if(!c.bot){gas=(keys.up?1:0)-(keys.down?1:0);turn=(keys.right?1:0)-(keys.left?1:0)}
+  const push=c.bot?0:Math.hypot(stickAt.x,stickAt.y);
+  if(push>.15){const d=Math.atan2(stickAt.y,stickAt.x)-c.a;gas=Math.min(1,push);turn=clamp(Math.atan2(Math.sin(d),Math.cos(d))*2.5,-1,1)}
   const driven=c.bot||(auto&&!gas&&!turn);
   if(driven)[gas,turn]=brain(c,dt);
   c.v+=gas*520*dt;c.v*=Math.pow(gas?(weather===1?.6:weather===2?.8:.35):(weather===1||weather===2?.4:.08),dt);
@@ -321,10 +330,17 @@ function refresh(){
   $('btns').textContent='';for(const k in BTNS){const on=S.btns.includes(k);el('button',{textContent:BTNS[k],className:on?'on':'',disabled:k==='auto',onclick:()=>{update(s=>s.btns=on?s.btns.filter(x=>x!==k):s.btns.concat(k));refresh()}},$('btns'))}
   style();preview();
 }
-function style(){const r=$('remote');document.documentElement.style.setProperty('--k',S.size/100);document.documentElement.style.setProperty('--r',S.round?'999px':'12px');r.style.background=SKINS[S.skin];
+function style(){document.documentElement.style.setProperty('--k',S.size/100);document.documentElement.style.setProperty('--r',S.round?'999px':'12px');$('stick').style.background=SKINS[S.skin]+'99';$('extras').style.background=SKINS[S.skin];
   const e=$('extras');e.textContent='';for(const k in BTNS)if(S.btns.includes(k)||k==='auto')el('button',{className:'extra'+(k==='auto'&&auto?' on':''),textContent:k==='auto'&&auto?'Stop auto':BTNS[k],onclick:()=>cmd(k)},e).dataset.c=k;
   el('button',{className:'extra',textContent:'Garage',onclick:()=>cmd('garage')},e).dataset.c='garage'}
-function openMenu(){for(const k in keys)keys[k]=false;$('menu').hidden=false;refresh()}
+function openMenu(){joy(0,0);for(const k in keys)keys[k]=false;$('menu').hidden=false;refresh()}
+$('more').onclick=()=>$('extras').classList.toggle('open');
+const stick=$('stick'),knob=$('knob');
+function steer(e){const b=stick.getBoundingClientRect();let x=(e.clientX-b.left-b.width/2)/(b.width*.3),y=(e.clientY-b.top-b.height/2)/(b.height*.3);const n=Math.max(1,Math.hypot(x,y));x/=n;y/=n;joy(x,y);knob.style.transform=`translate(${x*75}%,${y*75}%)`}
+const letGo=()=>{joy(0,0);knob.style.transform=''};
+stick.addEventListener('pointerdown',e=>{e.preventDefault();stick.setPointerCapture(e.pointerId);steer(e)});
+stick.addEventListener('pointermove',e=>{if(stick.hasPointerCapture(e.pointerId))steer(e)});
+['pointerup','pointercancel','lostpointercapture'].forEach(n=>stick.addEventListener(n,letGo));
 $('back').onclick=()=>{$('menu').hidden=true;S=load();weather=S.weather;mine();syncBots()};
 HONKS.forEach((n,i)=>el('option',{value:i,textContent:n},$('honk')));WX.forEach((n,i)=>el('option',{value:i,textContent:n},$('weather')));Object.keys(SKINS).forEach(n=>el('option',{value:n,textContent:n},$('skin')));
 for(const id of ['anger','robots','size','honk','weather','skin'])$(id).oninput=e=>{const v=id==='skin'?e.target.value:+e.target.value;update(s=>s[id]=v);refresh();if(id==='honk'){const h=mode;if(h!=='home')honk(v);else if(host)host.honk(v)}};
@@ -332,8 +348,6 @@ for(const id of ['sound','round','prank'])$(id).onchange=e=>{update(s=>s[id]=e.t
 $('start').onclick=()=>host&&host.start(JSON.stringify(load()));
 $('stop').onclick=()=>host&&host.stop();
 $('apps').onclick=()=>host&&host.chooseApps();
-document.querySelectorAll('[data-k]').forEach(b=>{const set=v=>{key(b.dataset.k,v);b.classList.toggle('on',v)};
-  b.addEventListener('pointerdown',e=>{e.preventDefault();b.setPointerCapture(e.pointerId);set(true)});['pointerup','pointercancel','lostpointercapture'].forEach(n=>b.addEventListener(n,()=>set(false)))});
 const map={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right'};
 addEventListener('keydown',e=>{if(map[e.key]&&$('menu').hidden){key(map[e.key],true);e.preventDefault()}});
 addEventListener('keyup',e=>{if(map[e.key])key(map[e.key],false)});

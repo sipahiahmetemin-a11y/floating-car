@@ -16,7 +16,6 @@ import android.app.Service;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.graphics.PixelFormat;
-import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.IBinder;
@@ -37,7 +36,7 @@ public class CarService extends Service {
     private float scale = 1;
     private boolean auto;
     private long lastPrank;
-    private final List<View> manual = new ArrayList<>();
+    private boolean menuOpen;
     private WindowManager.LayoutParams remoteParams;
     private float dp;
 
@@ -102,8 +101,6 @@ public class CarService extends Service {
     private void addWindows() {
         wm = getSystemService(WindowManager.class);
         dp = getResources().getDisplayMetrics().density;
-        Rect screen = wm.getCurrentWindowMetrics().getBounds();
-
         scene = new WebView(this);
         scene.setBackgroundColor(0);
         scene.getSettings().setJavaScriptEnabled(true);
@@ -124,8 +121,9 @@ public class CarService extends Service {
         scale = config.optInt("size", 100) / 100f;
         remote = buildRemote();
         remoteParams = params(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, 0);
+        remoteParams.gravity = Gravity.BOTTOM | Gravity.LEFT;
         remoteParams.x = px(16);
-        remoteParams.y = screen.height() - sp(300);
+        remoteParams.y = px(60);
     }
 
     /** Only when the player switched it on: go home or open one of the ticked apps. */
@@ -206,48 +204,33 @@ public class CarService extends Service {
     private void resize(float by) {
         scale = Math.max(0.6f, Math.min(1.5f, scale + by));
         wm.removeView(remote);
+        menuOpen = true;
         remote = buildRemote();
         wm.addView(remote, remoteParams);
     }
 
+    /** Just a joystick and a small menu button: no remote body. */
     private View buildRemote() {
-        manual.clear();
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER_HORIZONTAL);
-        box.setPadding(sp(6), sp(2), sp(6), sp(6));
+
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setGravity(Gravity.CENTER_HORIZONTAL);
+        panel.setPadding(sp(4), sp(4), sp(4), sp(4));
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(skin());
-        bg.setCornerRadius(sp(20));
-        box.setBackground(bg);
+        bg.setCornerRadius(sp(16));
+        panel.setBackground(bg);
+        panel.setVisibility(menuOpen ? View.VISIBLE : View.GONE);
+        box.addView(panel, new LinearLayout.LayoutParams(sp(210), LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        LinearLayout bar = row(box);
-        key(bar, "−", "Smaller remote", 30).setOnClickListener(v -> resize(-0.1f));
-        TextView handle = key(bar, "✥ drag", "Move remote", 70);
-        key(bar, "+", "Bigger remote", 30).setOnClickListener(v -> resize(0.1f));
-        final float[] from = new float[4];
-        handle.setOnTouchListener((v, e) -> {
-            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
-                from[0] = e.getRawX();
-                from[1] = e.getRawY();
-                from[2] = remoteParams.x;
-                from[3] = remoteParams.y;
-            } else if (e.getActionMasked() == MotionEvent.ACTION_MOVE) {
-                remoteParams.x = Math.round(from[2] + e.getRawX() - from[0]);
-                remoteParams.y = Math.round(from[3] + e.getRawY() - from[1]);
-                wm.updateViewLayout(remote, remoteParams);
-            }
-            return true;
-        });
+        TextView menu = key(row(box), "⋯", "Buttons. Drag to move", 46);
+        JoystickView stick = new JoystickView(this, skin(), (x, y) -> js("joy(" + x + "," + y + ")"));
+        box.addView(stick, new LinearLayout.LayoutParams(sp(130), sp(130)));
+        stick.setVisibility(auto ? View.GONE : View.VISIBLE);
 
-        LinearLayout drive = row(box);
-        hold(key(drive, "◀", "Steer left", 46), on -> js("key('left'," + on + ")"));
-        hold(key(drive, "▲", "Forward", 46), on -> js("key('up'," + on + ")"));
-        hold(key(drive, "▼", "Reverse", 46), on -> js("key('down'," + on + ")"));
-        hold(key(drive, "▶", "Steer right", 46), on -> js("key('right'," + on + ")"));
-        manual.add(drive);
-
-        // extra buttons the player chose on the home screen, three per row
         String[][] all = {{"honk", "Honk"}, {"race", "Race"}, {"mission", "Mission"},
                 {"vehicle", "Vehicle"}, {"weather", "Weather"}, {"paint", "Paint"}};
         JSONArray chosen = config.optJSONArray("btns");
@@ -255,29 +238,46 @@ public class CarService extends Service {
         int count = 0;
         for (String[] b : all) {
             if (chosen != null && !chosen.toString().contains("\"" + b[0] + "\"")) continue;
-            if (count++ % 3 == 0) {
-                line = row(box);
-                manual.add(line);
-            }
+            if (count++ % 3 == 0) line = row(panel);
             key(line, b[1], b[1], 62).setOnClickListener(v -> js("cmd('" + b[0] + "')"));
         }
-
-        LinearLayout last = row(box);
-        TextView autoKey = key(last, auto ? "Stop auto" : "Auto", "Autopilot", 100);
+        LinearLayout last = row(panel);
+        key(last, "−", "Smaller joystick", 30).setOnClickListener(v -> resize(-0.1f));
+        key(last, "+", "Bigger joystick", 30).setOnClickListener(v -> resize(0.1f));
+        TextView autoKey = key(last, auto ? "Stop auto" : "Auto", "Autopilot", 80);
         autoKey.setOnClickListener(v -> {
             auto = !auto;
             autoKey.setText(auto ? "Stop auto" : "Auto");
-            js("cmd('auto')");
-            showManual();
+            stick.setVisibility(auto ? View.GONE : View.VISIBLE);
+            js("joy(0,0);cmd('auto')");
+            menuOpen = false;
+            panel.setVisibility(View.GONE);
         });
-        key(last, "✕", "Close", 46).setOnClickListener(v -> stopSelf());
-        showManual();
-        return box;
-    }
+        key(last, "✕", "Close", 30).setOnClickListener(v -> stopSelf());
 
-    /** The remote shrinks while the autopilot is driving. */
-    private void showManual() {
-        for (View v : manual) v.setVisibility(auto ? View.GONE : View.VISIBLE);
+        // tap the dots for buttons, drag them to move the joystick
+        final float[] from = new float[4];
+        final boolean[] dragged = new boolean[1];
+        menu.setOnTouchListener((v, e) -> {
+            float dx = e.getRawX() - from[0], dy = e.getRawY() - from[1];
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                from[0] = e.getRawX();
+                from[1] = e.getRawY();
+                from[2] = remoteParams.x;
+                from[3] = remoteParams.y;
+                dragged[0] = false;
+            } else if (e.getActionMasked() == MotionEvent.ACTION_MOVE && (dragged[0] || Math.hypot(dx, dy) > px(10))) {
+                dragged[0] = true;
+                remoteParams.x = Math.round(from[2] + dx);
+                remoteParams.y = Math.round(from[3] - dy);
+                wm.updateViewLayout(remote, remoteParams);
+            } else if (e.getActionMasked() == MotionEvent.ACTION_UP && !dragged[0]) {
+                menuOpen = !menuOpen;
+                panel.setVisibility(menuOpen ? View.VISIBLE : View.GONE);
+            }
+            return true;
+        });
+        return box;
     }
 
     @Override
@@ -288,6 +288,7 @@ public class CarService extends Service {
             scene.destroy();
             scene = null;
             auto = false;
+            menuOpen = false;
         }
     }
 }
