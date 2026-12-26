@@ -66,6 +66,14 @@ const road=[ // grip: how fast the wheels catch up with steering; hit: crash spe
 {grip:30,hit:180,head:.7,wait:9,late:5,risk:.11,tip:'Fog: hard to see!'}];
 const car={m:-Math.PI/2,x:0,y:0,a:-Math.PI/2,v:0},keys={};
 let color=0,veh=0,sky=0,auto=false,stunt=false,target=null,think=0,note='',noteT=0,scene=null,safe=1,placed=false;
+let ground=null;
+function makeGround(){
+  ground=document.createElement('canvas');ground.width=W;ground.height=H;const q=ground.getContext('2d');
+  q.fillStyle='#4a4d52';q.fillRect(0,0,W,H);
+  for(let i=0;i<W*H/14;i++){q.fillStyle=pick(['#ffffff14','#00000026','#c8b89a18','#00000014']);const z=Math.random()*2+.5;q.fillRect(Math.random()*W,Math.random()*H,z,z)}
+  q.fillStyle='#e8e4d8aa';for(let y=12;y<H;y+=56)q.fillRect(W/2-3,y,6,30);
+  q.fillRect(8,0,4,H);q.fillRect(W-12,0,4,H);
+}
 const drops=Array.from({length:110},()=>({x:Math.random(),y:Math.random(),s:.5+Math.random()}));
 function size(){const d=devicePixelRatio||1;W=floor.clientWidth;H=floor.clientHeight;c.width=W*d;c.height=H*d;g.setTransform(d,0,0,d,0,0);
   if(!placed&&W&&H){car.x=W/2;car.y=H/2;placed=true}}
@@ -163,21 +171,49 @@ function step(dt){
 function box(x,y,w,h,r,f){g.fillStyle=f;g.beginPath();g.roundRect(x,y,w,h,r);g.fill()}
 function dot(x,y,r,f){g.fillStyle=f;g.beginPath();g.arc(x,y,r,0,7);g.fill()}
 function bubble(text,x,y){g.font='700 14px system-ui';g.textAlign='center';const w=g.measureText(text).width+18;x=Math.max(w/2+4,Math.min(W-w/2-4,x));y=Math.max(20,y);box(x-w/2,y-18,w,28,12,'#fff');g.fillStyle='#1a1c21';g.fillText(text,x,y+1)}
+function grad(x0,y0,x1,y1,stops){const f=g.createLinearGradient(x0,y0,x1,y1);stops.forEach((c,i)=>f.addColorStop(i/(stops.length-1),c));return f}
+const mix=(hex,to,t)=>'#'+[1,3,5].map(i=>Math.round(parseInt(hex.substr(i,2),16)*(1-t)+to*t).toString(16).padStart(2,'0')).join('');
+// rounded paint: dark flanks, bright ridge
+const paintFill=(col,w)=>grad(0,-w/2,0,w/2,[mix(col,0,.45),col,mix(col,255,.4),col,mix(col,0,.45)]);
+const glass=(x,w)=>grad(x,-w/2,x+10,w/2,['#0d1620','#4a6578','#152232']);
+function wheel(x,y){box(x,y,14,8,3,'#0c0d0f');for(let i=2;i<13;i+=3)box(x+i,y,1,8,0,'#2c2e33')}
 function vehicle(now){
-  const s=vehicles[veh],k=s.k,l=s.l,w=s.w,col=colors[color],h=l/2;
-  g.save();g.translate(car.x,car.y);g.rotate(car.a);
-  if(sky===3){g.fillStyle='#fff3a055';g.beginPath();g.moveTo(h,0);g.lineTo(h+130,-48);g.lineTo(h+130,48);g.fill()}
-  if(k===3){box(-h,-4,12,8,3,'#111');box(h-12,-4,12,8,3,'#111');box(-12,-5,24,10,5,col);box(5,-12,4,24,2,'#555');dot(-3,0,7,'#222')}
-  else{
-    for(const x of [-h+4,h-18]){box(x,-w/2-4,14,8,3,'#15161a');box(x,w/2-4,14,8,3,'#15161a')}
-    box(-h,-w/2,l,w,k===5?13:k===6?3:7,k===4?'#f4f6f8':col);
-    if(k===5){box(-h,-w/2-2,7,w+4,2,'#222');box(-10,-8,18,16,7,'#1d2b3a');box(12,-2,14,4,1,'#fff')}
-    if(k===6){box(-h-5,-7,7,14,3,'#15161a');box(-14,-w/2+4,24,w-8,2,'#1d2b3a');box(-10,-w/2+7,14,w-14,1,col)}
-    if(k===0){box(-12,-11,24,22,6,'#1d2b3a');box(-9,-9,14,18,4,col)}
-    if(k===1){box(-h+4,-w/2+4,l*.55,w-8,2,'#0005');box(h-22,-w/2+3,9,w-6,3,'#1d2b3a')}
-    if(k===2){for(let x=-h+8;x<h-14;x+=15){box(x,-w/2+3,10,6,2,'#1d2b3a');box(x,w/2-9,10,6,2,'#1d2b3a')}box(h-10,-w/2+3,6,w-6,2,'#1d2b3a')}
-    if(k===4){box(-12,-w/2,24,w,2,'#1a1c21');box(-4,-11,8,11,2,now/200%2<1?'#ff2b2b':'#555');box(-4,0,8,11,2,now/200%2<1?'#555':'#2b6bff')}
-    box(h-4,-w/2+3,4,6,1,'#fff7c2');box(h-4,w/2-9,4,6,1,'#fff7c2');
+  const s=vehicles[veh],k=s.k,l=s.l,w=s.w,h=l/2,col=k===4?'#eef0f3':colors[color];
+  g.save();g.translate(car.x,car.y);
+  // soft shadow that stays on the same side as the car turns
+  g.save();g.translate(5,7);g.rotate(car.a);g.shadowColor='#000a';g.shadowBlur=10;box(-h,-w/2,l,w,9,'#0005');g.restore();
+  g.rotate(car.a);
+  if(sky===3){const f=g.createLinearGradient(h,0,h+160,0);f.addColorStop(0,'#fff6b8aa');f.addColorStop(1,'#fff6b800');g.fillStyle=f;
+    for(const y of [-w/3,w/3]){g.beginPath();g.moveTo(h,y);g.lineTo(h+160,y-32);g.lineTo(h+160,y+32);g.fill()}}
+  if(k===3){
+    wheel(-h-1,-4);wheel(h-13,-4);
+    box(-13,-6,26,12,6,paintFill(col,12));box(-12,-3,13,6,3,'#1b1b1e');
+    box(8,-13,3,26,1.5,'#9aa0a8');box(8,-14,3,6,1.5,'#111');box(8,8,3,6,1.5,'#111');
+    box(-7,-8,11,16,7,'#2b3140');dot(0,0,6.5,paintFill('#d33b3b',13));box(2,-4,3,8,2,'#16222e');
+    box(h-3,-3,3,6,1,'#fff7c2');
+  }else{
+    for(const x of [-h+5,h-19]){wheel(x,-w/2-3);wheel(x,w/2-5)}
+    box(-h,-w/2,l,w,k===5?13:k===6?4:8,paintFill(col,w));
+    g.strokeStyle='#0006';g.lineWidth=1;g.stroke();
+    if(k===0||k===4){
+      box(-14,-w/2+3,30,w-6,8,glass(-14,w));box(-8,-w/2+5,15,w-10,4,paintFill(col,w));
+      box(h-13,-w/2+4,1,w-8,0,'#0005');box(-h+10,-w/2+4,1,w-8,0,'#0005');
+    }
+    if(k===5){box(-h-1,-w/2-1,6,w+2,2,'#181a1e');box(-13,-w/2+4,25,w-8,9,glass(-13,w));box(-8,-w/2+6,11,w-12,4,paintFill(col,w));
+      box(8,-4,17,2,1,'#ffffffcc');box(8,2,17,2,1,'#ffffffcc')}
+    if(k===6){box(-h-5,-7,7,14,3,'#101114');box(-13,-w/2+3,27,w-6,4,glass(-13,w));box(-10,-w/2+5,18,w-10,3,paintFill(col,w));
+      for(const y of [-7,6])box(-12,y,22,1.5,0,'#cfd3da')}
+    if(k===1){box(-h+3,-w/2+3,l*.58,w-6,2,paintFill('#c9ced6',w));for(let x=-h+8;x<-h+l*.56;x+=6)box(x,-w/2+4,1,w-8,0,'#0003');
+      box(h-24,-w/2+2,4,w-4,0,'#0007');box(h-13,-w/2+3,9,w-6,3,glass(h-13,w))}
+    if(k===2){box(-h+5,-w/2+5,l-20,w-10,4,paintFill(mix(col,255,.25),w));
+      for(let x=-h+7;x<h-16;x+=12){box(x,-w/2+1,9,4,1,'#1d2b3a');box(x,w/2-5,9,4,1,'#1d2b3a')}
+      box(h-9,-w/2+2,7,w-4,3,glass(h-9,w));box(-h+14,-6,14,12,2,'#d7dbe0');box(h-34,-6,12,12,2,'#d7dbe0')}
+    if(k===4){box(-h+2,-w/2+1,12,w-2,3,'#15171b');box(h-12,-w/2+2,10,w-4,3,'#15171b');
+      const on=now/200%2<1;g.shadowColor=on?'#ff2b2b':'#2b6bff';g.shadowBlur=14;
+      box(-4,-10,7,10,2,on?'#ff3b3b':'#5a1c1c');box(-4,0,7,10,2,on?'#1c2a5a':'#3b7bff');g.shadowBlur=0}
+    box(5,-w/2-2,4,3,1,'#15161a');box(5,w/2-1,4,3,1,'#15161a');
+    box(h-4,-w/2+3,3,6,1.5,'#fffbe0');box(h-4,w/2-9,3,6,1.5,'#fffbe0');
+    box(-h+1,-w/2+3,3,6,1.5,'#d61f1f');box(-h+1,w/2-9,3,6,1.5,'#d61f1f');
   }
   g.restore();
 }
@@ -222,6 +258,8 @@ let last=performance.now();
   const dt=Math.min(.033,Math.max(0,(now-last)/1000));last=now;
   if(W&&H){
     step(dt);g.clearRect(0,0,W,H);
+    if(!app){if(!ground||ground.width!==Math.floor(W)||ground.height!==Math.floor(H))makeGround();g.drawImage(ground,0,0);
+      if(sky===1){g.fillStyle='#1b2c4455';g.fillRect(0,0,W,H)}if(sky===2){g.fillStyle='#eef4fa88';g.fillRect(0,0,W,H)}}
     vehicle(now);weather(dt);
     if(scene)drivers();else if(noteT>0)bubble(note,car.x,car.y<80?car.y+55:car.y-40);
   }
