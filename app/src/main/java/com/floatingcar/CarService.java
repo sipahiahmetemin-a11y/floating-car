@@ -124,6 +124,7 @@ public class CarService extends Service {
         remoteParams.gravity = Gravity.BOTTOM | Gravity.LEFT;
         remoteParams.x = px(16);
         remoteParams.y = px(60);
+        wm.addView(remote, remoteParams);
     }
 
     /** Only when the player switched it on: go home or open one of the ticked apps. */
