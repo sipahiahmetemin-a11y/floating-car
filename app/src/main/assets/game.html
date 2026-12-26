@@ -20,6 +20,15 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid 
 #remote>*{pointer-events:auto}
 #stick{width:calc(130px*var(--k));height:calc(130px*var(--k));border-radius:50%;border:2px solid #fffb;position:relative;touch-action:none;opacity:.9}
 #knob{position:absolute;left:30%;top:30%;width:40%;height:40%;border-radius:50%;background:var(--btn);pointer-events:none}
+#wheelset{display:flex;align-items:center;gap:14px}
+#wheel{width:calc(140px*var(--k));height:calc(140px*var(--k));border-radius:50%;border:calc(14px*var(--k)) solid #1b1c20;position:relative;touch-action:none;background:linear-gradient(#0000 45%,#9aa0a8 45% 57%,#0000 57%)}
+#wheel::after{content:"";position:absolute;inset:32%;border-radius:50%;background:#2b2e35}
+#wheel i{position:absolute;left:calc(50% - 5px);top:-12px;width:10px;height:10px;border-radius:50%;background:var(--hot)}
+#lever{width:calc(48px*var(--k));height:calc(100px*var(--k));font-size:calc(18px*var(--k))}
+#arrows{display:grid;grid-template-columns:repeat(3,calc(58px*var(--k)));gap:6px}
+#arrows button{height:calc(50px*var(--k));font-size:calc(20px*var(--k))}
+#arrows [data-k=up]{grid-column:2}#arrows [data-k=left]{grid-row:2;grid-column:1}#arrows [data-k=down]{grid-row:2;grid-column:2}#arrows [data-k=right]{grid-row:2;grid-column:3}
+#remote [hidden],#remote.mini #wheelset,#remote.mini #arrows{display:none}
 #extras{display:none;max-width:420px;padding:0 8px 6px;border-radius:16px}
 #extras.open{display:flex}
 .row{display:flex;justify-content:center;gap:calc(6px*var(--k));flex-wrap:wrap;margin-top:calc(6px*var(--k))}
@@ -51,6 +60,8 @@ html.app{color-scheme:normal}
   <div class="row" id="extras"></div>
   <button id="more" aria-label="Show buttons">⋯</button>
   <div id="stick" role="application" aria-label="Joystick"><div id="knob"></div></div>
+  <div id="wheelset"><div id="wheel" role="application" aria-label="Steering wheel. Hold to drive, turn to steer"><i></i></div><button id="lever" aria-label="Gear lever">● D<br>│<br>R</button></div>
+  <div id="arrows"><button data-k="up" aria-label="Forward">▲</button><button data-k="left" aria-label="Steer left">◀</button><button data-k="down" aria-label="Reverse">▼</button><button data-k="right" aria-label="Steer right">▶</button></div>
 </div>
 <div id="menu" hidden><div>
   <header><h1>Pocket RC</h1><span id="money"></span></header>
@@ -66,7 +77,8 @@ html.app{color-scheme:normal}
     <label>Weather <select id="weather"></select></label>
     <label>Sounds <input type="checkbox" id="sound"></label>
   </section>
-  <section><h2>Joystick</h2>
+  <section><h2>Controls</h2>
+    <label>Style <select id="controls"></select></label>
     <label>Size <input type="range" id="size" min="70" max="140"></label>
     <label>Color <select id="skin"></select></label>
     <label>Round buttons <input type="checkbox" id="round"></label>
@@ -99,7 +111,7 @@ const HONKS=['Classic','Big truck','Clown','Melody','Siren'];
 const SKINS={Graphite:'#23262d',Red:'#7d2320',Blue:'#1d3f6e',Green:'#1f5238',Purple:'#43296b'};
 const BTNS={auto:'Autopilot',honk:'Honk',race:'Race',mission:'Mission',vehicle:'Vehicle',weather:'Weather',paint:'Paint'};
 const MODS={engine:['Engine',120],tires:['Tires',90],spoiler:['Spoiler',80],stripes:['Stripes',60],glow:['Underglow',140]};
-const DEF={money:100,owned:[0],veh:0,mods:{},honk:0,anger:25,robots:1,weather:0,sound:true,size:100,skin:'Graphite',round:false,btns:Object.keys(BTNS),prank:false};
+const DEF={money:100,owned:[0],veh:0,mods:{},honk:0,anger:25,robots:1,weather:0,sound:true,size:100,controls:'stick',skin:'Graphite',round:false,btns:Object.keys(BTNS),prank:false};
 let mem={};
 function load(){try{return Object.assign({},DEF,JSON.parse(localStorage.getItem('prc')||'{}'))}catch(e){return Object.assign({},DEF,mem)}}
 function update(fn){const s=load();fn(s);mem=s;try{localStorage.setItem('prc',JSON.stringify(s))}catch(e){}S=s;return s}
@@ -176,6 +188,9 @@ function cmd(name){
 function key(k,v){keys[k]=v}
 const stickAt={x:0,y:0};
 function joy(x,y){stickAt.x=x;stickAt.y=y}
+const pad={turn:0,gas:0};
+function steerWheel(turn,gas){pad.turn=turn;pad.gas=gas}
+function release(){joy(0,0);steerWheel(0,0);for(const k in keys)keys[k]=false}
 
 function crash(c,other){
   const R=road[weather];
@@ -211,6 +226,7 @@ function move(c,dt){
   if(!c.bot){gas=(keys.up?1:0)-(keys.down?1:0);turn=(keys.right?1:0)-(keys.left?1:0)}
   const push=c.bot?0:Math.hypot(stickAt.x,stickAt.y);
   if(push>.15){const d=Math.atan2(stickAt.y,stickAt.x)-c.a;gas=Math.min(1,push);turn=clamp(Math.atan2(Math.sin(d),Math.cos(d))*2.5,-1,1)}
+  if(!c.bot&&pad.gas){gas=pad.gas;turn=clamp(pad.turn,-1,1)}
   const driven=c.bot||(auto&&!gas&&!turn);
   if(driven)[gas,turn]=brain(c,dt);
   c.v+=gas*520*dt;c.v*=Math.pow(gas?(weather===1?.6:weather===2?.8:.35):(weather===1||weather===2?.4:.08),dt);
@@ -323,17 +339,17 @@ function refresh(){
   $('paints').textContent='';colors.forEach((col,i)=>el('button',{className:'swatch'+(m.color===i?' on':''),ariaLabel:'Paint color '+(i+1),onclick:()=>{update(set('color',i));refresh()}},$('paints')).style.background=col);
   $('mods').textContent='';for(const k in MODS){const[n,price]=MODS[k],max=k==='engine'||k==='tires'?3:1,have=m[k],full=have>=max,cost=price*(have+1);
     el('button',{textContent:full?n+' ✓':n+(max>1?' '+(have+1):'')+' $'+cost,className:full?'on':'',disabled:full||S.money<cost,onclick:()=>buy(cost,set(k,have+1))},$('mods'))}
-  for(const id of ['anger','robots','size','honk','weather','skin'])$(id).value=S[id];
+  for(const id of ['anger','robots','size','honk','weather','skin','controls'])$(id).value=S[id];
   for(const id of ['sound','round','prank'])$(id).checked=S[id];
   $('mood').textContent=S.anger+'% · '+(S.anger<35?'Calm: friendly chatter':S.anger<70?'Grumpy: more honking and arguing':'Furious: ramming, yelling and mischief');
   $('botn').textContent=S.robots+' robot driver'+(S.robots===1?'':'s');
   $('btns').textContent='';for(const k in BTNS){const on=S.btns.includes(k);el('button',{textContent:BTNS[k],className:on?'on':'',disabled:k==='auto',onclick:()=>{update(s=>s.btns=on?s.btns.filter(x=>x!==k):s.btns.concat(k));refresh()}},$('btns'))}
   style();preview();
 }
-function style(){document.documentElement.style.setProperty('--k',S.size/100);document.documentElement.style.setProperty('--r',S.round?'999px':'12px');$('stick').style.background=SKINS[S.skin]+'99';$('extras').style.background=SKINS[S.skin];
+function style(){release();$('stick').hidden=S.controls!=='stick';$('wheelset').hidden=S.controls!=='wheel';$('arrows').hidden=S.controls!=='arrows';document.documentElement.style.setProperty('--k',S.size/100);document.documentElement.style.setProperty('--r',S.round?'999px':'12px');$('stick').style.background=SKINS[S.skin]+'99';$('extras').style.background=SKINS[S.skin];
   const e=$('extras');e.textContent='';for(const k in BTNS)if(S.btns.includes(k)||k==='auto')el('button',{className:'extra'+(k==='auto'&&auto?' on':''),textContent:k==='auto'&&auto?'Stop auto':BTNS[k],onclick:()=>cmd(k)},e).dataset.c=k;
   el('button',{className:'extra',textContent:'Garage',onclick:()=>cmd('garage')},e).dataset.c='garage'}
-function openMenu(){joy(0,0);for(const k in keys)keys[k]=false;$('menu').hidden=false;refresh()}
+function openMenu(){release();for(const k in keys)keys[k]=false;$('menu').hidden=false;refresh()}
 $('more').onclick=()=>$('extras').classList.toggle('open');
 const stick=$('stick'),knob=$('knob');
 function steer(e){const b=stick.getBoundingClientRect();let x=(e.clientX-b.left-b.width/2)/(b.width*.3),y=(e.clientY-b.top-b.height/2)/(b.height*.3);const n=Math.max(1,Math.hypot(x,y));x/=n;y/=n;joy(x,y);knob.style.transform=`translate(${x*75}%,${y*75}%)`}
@@ -341,9 +357,20 @@ const letGo=()=>{joy(0,0);knob.style.transform=''};
 stick.addEventListener('pointerdown',e=>{e.preventDefault();stick.setPointerCapture(e.pointerId);steer(e)});
 stick.addEventListener('pointermove',e=>{if(stick.hasPointerCapture(e.pointerId))steer(e)});
 ['pointerup','pointercancel','lostpointercapture'].forEach(n=>stick.addEventListener(n,letGo));
+let reverse=false,turned=0,lastAngle=0;
+const wh=$('wheel');
+const angleAt=e=>{const b=wh.getBoundingClientRect();return Math.atan2(e.clientY-b.top-b.height/2,e.clientX-b.left-b.width/2)*180/Math.PI};
+const spin=()=>{wh.style.transform=`rotate(${turned}deg)`};
+wh.addEventListener('pointerdown',e=>{e.preventDefault();wh.setPointerCapture(e.pointerId);const b=wh.getBoundingClientRect();lastAngle=Math.atan2(e.clientY-b.top-b.height/2,e.clientX-b.left-b.width/2)*180/Math.PI;steerWheel(0,reverse?-1:1)});
+wh.addEventListener('pointermove',e=>{if(!wh.hasPointerCapture(e.pointerId))return;const a=angleAt(e);turned=clamp(turned+((a-lastAngle+540)%360)-180,-120,120);lastAngle=a;spin();steerWheel(turned/90,reverse?-1:1)});
+['pointerup','pointercancel','lostpointercapture'].forEach(n=>wh.addEventListener(n,()=>{turned=0;spin();steerWheel(0,0)}));
+$('lever').onclick=()=>{reverse=!reverse;$('lever').innerHTML=reverse?'D<br>│<br>● R':'● D<br>│<br>R'};
+document.querySelectorAll('[data-k]').forEach(b=>{const set=v=>{key(b.dataset.k,v);b.classList.toggle('on',v)};
+  b.addEventListener('pointerdown',e=>{e.preventDefault();b.setPointerCapture(e.pointerId);set(true)});['pointerup','pointercancel','lostpointercapture'].forEach(n=>b.addEventListener(n,()=>set(false)))});
 $('back').onclick=()=>{$('menu').hidden=true;S=load();weather=S.weather;mine();syncBots()};
-HONKS.forEach((n,i)=>el('option',{value:i,textContent:n},$('honk')));WX.forEach((n,i)=>el('option',{value:i,textContent:n},$('weather')));Object.keys(SKINS).forEach(n=>el('option',{value:n,textContent:n},$('skin')));
-for(const id of ['anger','robots','size','honk','weather','skin'])$(id).oninput=e=>{const v=id==='skin'?e.target.value:+e.target.value;update(s=>s[id]=v);refresh();if(id==='honk'){const h=mode;if(h!=='home')honk(v);else if(host)host.honk(v)}};
+HONKS.forEach((n,i)=>el('option',{value:i,textContent:n},$('honk')));WX.forEach((n,i)=>el('option',{value:i,textContent:n},$('weather')));Object.entries({stick:'Joystick',wheel:'Steering wheel',arrows:'Arrows'}).forEach(([v,n])=>el('option',{value:v,textContent:n},$('controls')));
+Object.keys(SKINS).forEach(n=>el('option',{value:n,textContent:n},$('skin')));
+for(const id of ['anger','robots','size','honk','weather','skin','controls'])$(id).oninput=e=>{const v=id==='skin'||id==='controls'?e.target.value:+e.target.value;update(s=>s[id]=v);refresh();if(id==='honk'){const h=mode;if(h!=='home')honk(v);else if(host)host.honk(v)}};
 for(const id of ['sound','round','prank'])$(id).onchange=e=>{update(s=>s[id]=e.target.checked);refresh()};
 $('start').onclick=()=>host&&host.start(JSON.stringify(load()));
 $('stop').onclick=()=>host&&host.stop();

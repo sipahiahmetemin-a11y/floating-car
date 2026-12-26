@@ -36,7 +36,7 @@ public class CarService extends Service {
     private float scale = 1;
     private boolean auto;
     private long lastPrank;
-    private boolean menuOpen;
+    private boolean menuOpen, reverse;
     private WindowManager.LayoutParams remoteParams;
     private float dp;
 
@@ -202,6 +202,46 @@ public class CarService extends Service {
         }
     }
 
+    private String style() {
+        return config.optString("controls", "stick");
+    }
+
+    private String styleName() {
+        return style().equals("wheel") ? "Wheel" : style().equals("arrows") ? "Arrows" : "Joystick";
+    }
+
+    /** The player's choice of joystick, steering wheel with gear lever, or arrows. */
+    private View buildControls() {
+        LinearLayout holder = new LinearLayout(this);
+        holder.setGravity(Gravity.CENTER);
+        if (style().equals("wheel")) {
+            WheelView wheel = new WheelView(this, (steer, held) ->
+                    js("steerWheel(" + steer + "," + (held ? (reverse ? -1 : 1) : 0) + ")"));
+            holder.addView(wheel, new LinearLayout.LayoutParams(sp(140), sp(140)));
+            TextView lever = key(holder, "", "Gear lever: D is drive, R is reverse", 46);
+            lever.getLayoutParams().height = sp(96);
+            lever.setTextSize(20 * scale);
+            lever.setText(reverse ? "D\n│\n● R" : "● D\n│\nR");
+            lever.setOnClickListener(v -> {
+                reverse = !reverse;
+                lever.setText(reverse ? "D\n│\n● R" : "● D\n│\nR");
+            });
+        } else if (style().equals("arrows")) {
+            LinearLayout pad = new LinearLayout(this);
+            pad.setOrientation(LinearLayout.VERTICAL);
+            hold(key(row(pad), "▲", "Forward", 56), on -> js("key('up'," + on + ")"));
+            LinearLayout low = row(pad);
+            hold(key(low, "◀", "Steer left", 56), on -> js("key('left'," + on + ")"));
+            hold(key(low, "▼", "Reverse", 56), on -> js("key('down'," + on + ")"));
+            hold(key(low, "▶", "Steer right", 56), on -> js("key('right'," + on + ")"));
+            holder.addView(pad);
+        } else {
+            JoystickView joystick = new JoystickView(this, skin(), (x, y) -> js("joy(" + x + "," + y + ")"));
+            holder.addView(joystick, new LinearLayout.LayoutParams(sp(130), sp(130)));
+        }
+        return holder;
+    }
+
     private void resize(float by) {
         scale = Math.max(0.6f, Math.min(1.5f, scale + by));
         wm.removeView(remote);
@@ -228,8 +268,8 @@ public class CarService extends Service {
         box.addView(panel, new LinearLayout.LayoutParams(sp(210), LinearLayout.LayoutParams.WRAP_CONTENT));
 
         TextView menu = key(row(box), "⋯", "Buttons. Drag to move", 46);
-        JoystickView stick = new JoystickView(this, skin(), (x, y) -> js("joy(" + x + "," + y + ")"));
-        box.addView(stick, new LinearLayout.LayoutParams(sp(130), sp(130)));
+        View stick = buildControls();
+        box.addView(stick);
         stick.setVisibility(auto ? View.GONE : View.VISIBLE);
 
         String[][] all = {{"honk", "Honk"}, {"race", "Race"}, {"mission", "Mission"},
@@ -242,6 +282,15 @@ public class CarService extends Service {
             if (count++ % 3 == 0) line = row(panel);
             key(line, b[1], b[1], 62).setOnClickListener(v -> js("cmd('" + b[0] + "')"));
         }
+        key(row(panel), "Controls: " + styleName(), "Change controls", 160).setOnClickListener(v -> {
+            String next = style().equals("stick") ? "wheel" : style().equals("wheel") ? "arrows" : "stick";
+            try {
+                config.put("controls", next);
+            } catch (org.json.JSONException ignored) {
+            }
+            js("release();update(s=>s.controls='" + next + "')");
+            resize(0);
+        });
         LinearLayout last = row(panel);
         key(last, "−", "Smaller joystick", 30).setOnClickListener(v -> resize(-0.1f));
         key(last, "+", "Bigger joystick", 30).setOnClickListener(v -> resize(0.1f));
@@ -250,7 +299,7 @@ public class CarService extends Service {
             auto = !auto;
             autoKey.setText(auto ? "Stop auto" : "Auto");
             stick.setVisibility(auto ? View.GONE : View.VISIBLE);
-            js("joy(0,0);cmd('auto')");
+            js("release();cmd('auto')");
             menuOpen = false;
             panel.setVisibility(View.GONE);
         });
@@ -290,6 +339,7 @@ public class CarService extends Service {
             scene = null;
             auto = false;
             menuOpen = false;
+            reverse = false;
         }
     }
 }
