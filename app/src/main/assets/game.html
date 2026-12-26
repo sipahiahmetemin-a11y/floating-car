@@ -58,7 +58,13 @@ const vehicles=[
 const looks=woman=>({woman,skin:pick(['#f1c29b','#d99a6c','#a86b42','#6f4428','#ffd9bd']),hair:pick(['#1d1410','#6b3b1f','#d9a441','#b4432c','#9aa0a8','#8b5cf6']),shirt:pick(colors.slice(0,5).concat('#22c55e'))});
 const driver=looks(Math.random()<.5),passenger=looks(Math.random()<.5);
 const weathers=['Sunny','Rain','Snow','Night','Fog'];
-const car={x:0,y:0,a:-Math.PI/2,v:0},keys={};
+const road=[ // grip: how fast the wheels catch up with steering; hit: crash speed; late: autopilot braking
+{grip:30,hit:250,head:.85,wait:15,late:1.5,risk:.02,tip:'Sunny'},
+{grip:2.2,hit:160,head:.65,wait:7,late:8,risk:.18,tip:'Rain: slippery!'},
+{grip:1.2,hit:120,head:.55,wait:6,late:10,risk:.24,tip:'Snow: super slippery!'},
+{grip:30,hit:200,head:.75,wait:10,late:4,risk:.09,tip:'Night: hard to see!'},
+{grip:30,hit:180,head:.7,wait:9,late:5,risk:.11,tip:'Fog: hard to see!'}];
+const car={m:-Math.PI/2,x:0,y:0,a:-Math.PI/2,v:0},keys={};
 let color=0,veh=0,sky=0,auto=false,stunt=false,target=null,think=0,note='',noteT=0,scene=null,safe=1,placed=false;
 const drops=Array.from({length:110},()=>({x:Math.random(),y:Math.random(),s:.5+Math.random()}));
 function size(){const d=devicePixelRatio||1;W=floor.clientWidth;H=floor.clientHeight;c.width=W*d;c.height=H*d;g.setTransform(d,0,0,d,0,0);
@@ -74,7 +80,7 @@ function cmd(name){
   if(name==='auto'){auto=!auto;target=null;think=0;say(auto?'Autopilot on. Hehe.':'Aww, okay.')}
   if(name.startsWith('v:')){veh=+name.slice(2);say(vehicles[veh].n);scene=null;safe=8}
   if(name==='vehicle')document.getElementById('picker').classList.toggle('open');
-  if(name==='weather'){sky=(sky+1)%weathers.length;say(weathers[sky])}
+  if(name==='weather'){sky=(sky+1)%weathers.length;say(road[sky].tip);safe=Math.min(safe,2)}
   if(name==='paint')color=(color+1)%colors.length;
   if(name==='honk')honk();
 }
@@ -109,7 +115,7 @@ function autopilot(dt){
     think=2+Math.random()*3;stunt=false;const r=Math.random();
     if(r<.3){target={x:W/2,y:H/2};say(pick(['Am I in your way?','Watcha doing?','Look at me!']))}
     else{target={x:70+Math.random()*(W-140),y:70+Math.random()*(H-140)};if(r>.8){honk();say('BEEP BEEP!')}}
-    if(r>.97&&safe<=0){stunt=true;target={x:Math.random()<.5?-100:W+100,y:Math.random()*H};say('Watch this!')}
+    if(r>1-road[sky].risk&&safe<=0){stunt=true;target={x:Math.random()<.5?-100:W+100,y:Math.random()*H};say(sky?'Uh oh...':'Watch this!')}
   }
   if(!target)return[0,0];
   const dx=target.x-car.x,dy=target.y-car.y,d=Math.hypot(dx,dy);
@@ -123,7 +129,7 @@ function step(dt){
   if(scene){
     scene.t+=dt;scene.next-=dt;
     if(scene.next<=0&&scene.t>.6&&scene.t<3.8){tone(driver.woman?520+Math.random()*300:180+Math.random()*120,0,.09,'sawtooth');scene.next=.13}
-    if(scene.t>4.5){scene=null;safe=15;stunt=false;car.v=0;car.a=Math.atan2(H/2-car.y,W/2-car.x);target={x:W/2,y:H/2}}
+    if(scene.t>4.5){scene=null;safe=road[sky].wait;stunt=false;car.v=0;car.m=car.a=Math.atan2(H/2-car.y,W/2-car.x);target={x:W/2,y:H/2}}
     return;
   }
   const s=vehicles[veh];
@@ -133,20 +139,24 @@ function step(dt){
   car.v+=gas*520*dt;car.v*=Math.pow(gas?slip:(sky===1||sky===2?.4:.08),dt);
   car.v=Math.max(-150,Math.min(s.max,car.v));
   if(auto&&!stunt){ // autopilot brakes before walls
-    const dir=Math.sign(car.v),cx=Math.cos(car.a)*dir,cy=Math.sin(car.a)*dir;
+    const dir=Math.sign(car.v),cx=Math.cos(car.m)*dir,cy=Math.sin(car.m)*dir;
     const room=Math.min(cx>0?(W-24-car.x)/cx:cx<0?(24-car.x)/cx:1e9,cy>0?(H-24-car.y)/cy:cy<0?(24-car.y)/cy:1e9);
-    car.v=dir*Math.min(Math.abs(car.v),60+Math.max(0,room)*1.5);
+    car.v=dir*Math.min(Math.abs(car.v),60+Math.max(0,room)*road[sky].late);
   }
   if(Math.abs(car.v)<2&&!gas)car.v=0;
   car.a+=turn*s.turn*(sky===2?.7:1)*dt*Math.max(-1,Math.min(1,car.v/110));
-  car.x+=Math.cos(car.a)*car.v*dt;car.y+=Math.sin(car.a)*car.v*dt;
+  // the direction of travel lags behind the nose on a slippery road
+  const R=road[sky],drift=Math.atan2(Math.sin(car.a-car.m),Math.cos(car.a-car.m));
+  car.m+=drift*Math.min(1,R.grip*dt);
+  if(Math.abs(drift)>.5&&Math.abs(car.v)>100&&noteT<=0&&R.grip<5)say(pick(['Whoaaa!','Sliding!','No grip!']));
+  car.x+=Math.cos(car.m)*car.v*dt;car.y+=Math.sin(car.m)*car.v*dt;
   const m=24;
   if(car.x<m||car.x>W-m||car.y<m||car.y>H-m){
     const speed=Math.abs(car.v);
     // only a fast, nearly head-on hit counts
-    const headOn=(car.x<m||car.x>W-m)&&Math.abs(Math.cos(car.a))>.85||(car.y<m||car.y>H-m)&&Math.abs(Math.sin(car.a))>.85;
+    const headOn=(car.x<m||car.x>W-m)&&Math.abs(Math.cos(car.m))>R.head||(car.y<m||car.y>H-m)&&Math.abs(Math.sin(car.m))>R.head;
     car.x=Math.max(m,Math.min(W-m,car.x));car.y=Math.max(m,Math.min(H-m,car.y));car.v*=-.4;
-    if(headOn&&speed>(stunt?120:250)&&safe<=0)crash();
+    if(headOn&&speed>(stunt?120:R.hit)&&safe<=0)crash();
   }
 }
 
