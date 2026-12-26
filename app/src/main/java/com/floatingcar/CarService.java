@@ -1,5 +1,13 @@
 package com.floatingcar;
 
+import android.app.KeyguardManager;
+import android.os.PowerManager;
+import android.webkit.JavascriptInterface;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import org.json.JSONArray;
+import org.json.JSONObject;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -25,7 +33,11 @@ public class CarService extends Service {
     private WindowManager wm;
     private WebView scene;
     private View remote;
-    private LinearLayout picker;
+    private JSONObject config = new JSONObject();
+    private float scale = 1;
+    private boolean auto;
+    private long lastPrank;
+    private final List<View> manual = new ArrayList<>();
     private WindowManager.LayoutParams remoteParams;
     private float dp;
 
@@ -39,6 +51,13 @@ public class CarService extends Service {
             return START_NOT_STICKY;
         }
         goForeground();
+        if (intent != null && intent.getStringExtra("config") != null) {
+            try {
+                config = new JSONObject(intent.getStringExtra("config"));
+            } catch (org.json.JSONException ignored) {
+                config = new JSONObject();
+            }
+        }
         if (!Settings.canDrawOverlays(this)) {
             stopSelf();
         } else if (scene == null) {
@@ -78,6 +97,8 @@ public class CarService extends Service {
 
     private int px(float v) { return Math.round(v * dp); }
 
+    private int sp(float v) { return Math.round(v * dp * scale); }
+
     private void addWindows() {
         wm = getSystemService(WindowManager.class);
         dp = getResources().getDisplayMetrics().density;
@@ -86,6 +107,13 @@ public class CarService extends Service {
         scene = new WebView(this);
         scene.setBackgroundColor(0);
         scene.getSettings().setJavaScriptEnabled(true);
+        scene.getSettings().setDomStorageEnabled(true);
+        scene.addJavascriptInterface(new Object() {
+            @JavascriptInterface
+            public void prank() {
+                if (scene != null) scene.post(CarService.this::mischief);
+            }
+        }, "Host");
         scene.getSettings().setMediaPlaybackRequiresUserGesture(false);
         scene.loadUrl("file:///android_asset/game.html#app");
         WindowManager.LayoutParams sceneParams = params(WindowManager.LayoutParams.MATCH_PARENT,
@@ -93,18 +121,32 @@ public class CarService extends Service {
         sceneParams.alpha = 0.8f; // Android blocks touches under more opaque overlays
         wm.addView(scene, sceneParams);
 
+        scale = config.optInt("size", 100) / 100f;
         remote = buildRemote();
         remoteParams = params(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, 0);
         remoteParams.x = px(16);
-        remoteParams.y = screen.height() - px(320);
-        remote.addOnLayoutChangeListener((v, l, t, rr, b, ol, ot, or, ob) -> {
-            int lowest = wm.getCurrentWindowMetrics().getBounds().height() - (b - t) - px(40);
-            if (remoteParams.y > lowest) {
-                remoteParams.y = Math.max(0, lowest);
-                v.post(() -> { if (scene != null) wm.updateViewLayout(remote, remoteParams); });
-            }
-        });
-        wm.addView(remote, remoteParams);
+        remoteParams.y = screen.height() - sp(300);
+    }
+
+    /** Only when the player switched it on: go home or open one of the ticked apps. */
+    private void mischief() {
+        long now = System.currentTimeMillis();
+        if (scene == null || !config.optBoolean("prank") || config.optInt("anger") <= 60 || now - lastPrank < 45000) return;
+        if (!getSystemService(PowerManager.class).isInteractive()
+                || getSystemService(KeyguardManager.class).isKeyguardLocked()) return;
+        lastPrank = now;
+        List<String> apps = new ArrayList<>(getSharedPreferences("car", MODE_PRIVATE)
+                .getStringSet("apps", new HashSet<>()));
+        Intent open = null;
+        if (!apps.isEmpty() && Math.random() < 0.7) {
+            open = getPackageManager().getLaunchIntentForPackage(apps.get((int) (Math.random() * apps.size())));
+        }
+        if (open == null) open = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
+        try {
+            startActivity(open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (RuntimeException ignored) {
+            // the app was removed or cannot be opened
+        }
     }
 
     private void js(String code) {
@@ -115,15 +157,15 @@ public class CarService extends Service {
         TextView t = new TextView(this);
         t.setText(label);
         t.setContentDescription(description);
-        t.setTextSize(label.length() > 2 ? 13 : 20);
+        t.setTextSize((label.length() > 2 ? 12 : 18) * scale);
         t.setTextColor(0xFF1A1C21);
         t.setGravity(Gravity.CENTER);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(0xFFE9ECF1);
-        bg.setCornerRadius(px(14));
+        bg.setCornerRadius(config.optBoolean("round") ? sp(40) : sp(12));
         t.setBackground(bg);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(px(width), px(50));
-        lp.setMargins(px(4), px(4), px(4), px(4));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(sp(width), sp(42));
+        lp.setMargins(sp(3), sp(3), sp(3), sp(3));
         row.addView(t, lp);
         return t;
     }
@@ -151,21 +193,38 @@ public class CarService extends Service {
         return r;
     }
 
+    private int skin() {
+        switch (config.optString("skin")) {
+            case "Red": return 0xE67D2320;
+            case "Blue": return 0xE61D3F6E;
+            case "Green": return 0xE61F5238;
+            case "Purple": return 0xE643296B;
+            default: return 0xE623262D;
+        }
+    }
+
+    private void resize(float by) {
+        scale = Math.max(0.6f, Math.min(1.5f, scale + by));
+        wm.removeView(remote);
+        remote = buildRemote();
+        wm.addView(remote, remoteParams);
+    }
+
     private View buildRemote() {
+        manual.clear();
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(px(8), px(4), px(8), px(8));
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.setPadding(sp(6), sp(2), sp(6), sp(6));
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xE623262D);
-        bg.setCornerRadius(px(24));
+        bg.setColor(skin());
+        bg.setCornerRadius(sp(20));
         box.setBackground(bg);
 
-        TextView handle = new TextView(this);
-        handle.setText("• • •  drag  • • •");
-        handle.setTextColor(0xFFAAB0BC);
-        handle.setGravity(Gravity.CENTER);
-        handle.setPadding(0, px(6), 0, px(6));
-        box.addView(handle);
+        LinearLayout bar = row(box);
+        key(bar, "−", "Smaller remote", 30).setOnClickListener(v -> resize(-0.1f));
+        TextView handle = key(bar, "✥ drag", "Move remote", 70);
+        key(bar, "+", "Bigger remote", 30).setOnClickListener(v -> resize(0.1f));
         final float[] from = new float[4];
         handle.setOnTouchListener((v, e) -> {
             if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
@@ -181,45 +240,44 @@ public class CarService extends Service {
             return true;
         });
 
-        picker = new LinearLayout(this);
-        picker.setOrientation(LinearLayout.VERTICAL);
-        picker.setVisibility(View.GONE);
-        box.addView(picker);
-        // same order as the vehicles list in game.html; bar length shows top speed
-        String[] names = {"🚗 Sedan", "🏎️ Sports car", "🚙 Jeep", "🚓 Police car", "🚚 Truck", "🚌 Bus", "🏍️ Motorbike"};
-        int[] speeds = {320, 420, 280, 380, 240, 200, 400};
-        for (int i = 0; i < names.length; i++) {
-            final int index = i;
-            LinearLayout line = row(picker);
-            String bar = "■■■■■■■■■■".substring(0, Math.round(speeds[i] / 42f));
-            TextView choice = key(line, names[i] + "  " + bar, names[i], 200);
-            choice.getLayoutParams().height = px(30);
-            choice.setOnClickListener(v -> {
-                js("cmd('v:" + index + "')");
-                picker.setVisibility(View.GONE);
-            });
+        LinearLayout drive = row(box);
+        hold(key(drive, "◀", "Steer left", 46), on -> js("key('left'," + on + ")"));
+        hold(key(drive, "▲", "Forward", 46), on -> js("key('up'," + on + ")"));
+        hold(key(drive, "▼", "Reverse", 46), on -> js("key('down'," + on + ")"));
+        hold(key(drive, "▶", "Steer right", 46), on -> js("key('right'," + on + ")"));
+        manual.add(drive);
+
+        // extra buttons the player chose on the home screen, three per row
+        String[][] all = {{"honk", "Honk"}, {"race", "Race"}, {"mission", "Mission"},
+                {"vehicle", "Vehicle"}, {"weather", "Weather"}, {"paint", "Paint"}};
+        JSONArray chosen = config.optJSONArray("btns");
+        LinearLayout line = null;
+        int count = 0;
+        for (String[] b : all) {
+            if (chosen != null && !chosen.toString().contains("\"" + b[0] + "\"")) continue;
+            if (count++ % 3 == 0) {
+                line = row(box);
+                manual.add(line);
+            }
+            key(line, b[1], b[1], 62).setOnClickListener(v -> js("cmd('" + b[0] + "')"));
         }
 
-        LinearLayout top = row(box);
-        hold(key(top, "▲", "Forward", 58), on -> js("key('up',"+on+")"));
-        LinearLayout middle = row(box);
-        hold(key(middle, "◀", "Steer left", 58), on -> js("key('left',"+on+")"));
-        hold(key(middle, "▼", "Reverse", 58), on -> js("key('down',"+on+")"));
-        hold(key(middle, "▶", "Steer right", 58), on -> js("key('right',"+on+")"));
-        LinearLayout modes = row(box);
-        command(modes, "Auto", "auto");
-        key(modes, "Vehicle", "Choose vehicle", 58).setOnClickListener(v ->
-                picker.setVisibility(picker.getVisibility() == View.GONE ? View.VISIBLE : View.GONE));
-        command(modes, "Weather", "weather");
-        LinearLayout bottom = row(box);
-        command(bottom, "Honk", "honk");
-        command(bottom, "Paint", "paint");
-        key(bottom, "Close", "Close", 58).setOnClickListener(v -> stopSelf());
+        LinearLayout last = row(box);
+        TextView autoKey = key(last, auto ? "Stop auto" : "Auto", "Autopilot", 100);
+        autoKey.setOnClickListener(v -> {
+            auto = !auto;
+            autoKey.setText(auto ? "Stop auto" : "Auto");
+            js("cmd('auto')");
+            showManual();
+        });
+        key(last, "✕", "Close", 46).setOnClickListener(v -> stopSelf());
+        showManual();
         return box;
     }
 
-    private void command(LinearLayout row, String label, String name) {
-        key(row, label, label, 58).setOnClickListener(v -> js("cmd('" + name + "')"));
+    /** The remote shrinks while the autopilot is driving. */
+    private void showManual() {
+        for (View v : manual) v.setVisibility(auto ? View.GONE : View.VISIBLE);
     }
 
     @Override
@@ -229,6 +287,7 @@ public class CarService extends Service {
             wm.removeView(remote);
             scene.destroy();
             scene = null;
+            auto = false;
         }
     }
 }
